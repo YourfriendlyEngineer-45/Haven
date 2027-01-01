@@ -4,40 +4,71 @@
 :source-highlighter: rouge
 :icons: font
 :sectnums:
-:allow-uri-read:
 
 image:https://img.shields.io/badge/License-Apache_2.0-blue.svg[License: Apache 2.0, link=https://opensource.org/licenses/Apache-2.0]
-image:https://img.shields.io/badge/Phase-7-green.svg[Phase]
-image:https://img.shields.io/badge/Build-Single%20File-brightgreen.svg[Build]
+image:https://img.shields.io/badge/Phase-7-green.svg[Phase 7]
+image:https://img.shields.io/badge/Build-Single%20File-brightgreen.svg[Build: Single File]
 
-*A memory-safe systems language for the AI era. No lifetime annotations. No `unsafe` escape hatches. No PhD required.*
+*A small systems language with a simple, lexical borrow-like check. No lifetime annotations. No `unsafe` keyword. No build system.*
 
----
+Haven is at Phase 7 / compiler v0.1.0. It is a single-file compiler (`src/havencc.cpp`, C++20) that transpiles Haven to C, then invokes `gcc` to build a native executable.
+
+This README describes what Haven actually does today. Claims about performance, safety, and AI success are kept to what the code in this repo demonstrates. Planned features are in Roadmap and are labelled as planned, not implemented.
+
+'''
 
 == 🎯 What is Haven?
 
-Haven is a *systems programming language* that delivers:
+Haven is a *small systems programming language* with a deliberately tiny surface:
 
-* 🦀 *Rust-level memory safety* (without the 40-line error messages)
-* ⚡ *C++-level performance* (compiles to optimized C)
-* 🐍 *Python-level developer experience* (learns in an afternoon)
-* 🤖 *AI-native design* (95%+ AI code generation success rate)
+* *Simple borrow-like checking:* a small, local tracker rejects conflicting `&x` / `&mut x` views in the same function, with a plain-English error.
+* *Simple compilation model:* Haven -> C -> native executable via `gcc -O2`.
+* *Simple code:* one compiler file, flat AST, explicit control flow. No macros, no custom template metaprogramming, no cleverness.
+* *Small grammar:* `Int` and `String` only, no type annotations yet, functions take and return `Int`.
 
-*The secret?* Haven's Capability Tracker is a _local, lexical state machine_—not a global constraint solver. It catches data races and memory bugs with plain-English error messages that humans and AIs can actually understand.
+=== What Haven checks today
 
----
+* Undeclared variables and functions.
+* Function arity: calling a function with the wrong number of arguments.
+* Assignment to an immutable (`let`, not `let mut`) variable.
+* Redeclaration of a variable or function in the same scope.
+* Conflicting read-only / mutable views created with `let` in the same function (see The Capability Tracker).
+* Array access at runtime: out-of-bounds access prints an error and exits instead of reading past the array.
+
+=== What Haven does NOT yet guarantee
+
+Haven is not Rust, and this README does not claim Rust-level safety. Specifically:
+
+* No threads, no concurrency, and therefore no data-race checking.
+* No lifetime analysis. Borrows are tracked lexically, per function, and are not released early (see below).
+* Views are not real references in the generated C. `let view = &x;` currently generates a copy (`int view = x;`). The tracker checks the *names*, not aliasing through function calls, reassignment, or escaping values.
+* No checking for division by zero, integer overflow, or string allocation failure. Those follow C behaviour in the generated code.
+* No benchmarks are included in this repo, so this README makes no performance claim (no "C++-level performance") and no AI code-generation success-rate claim.
+
+'''
 
 == 🚀 Quick Start
 
+=== Requirements
+
+* A C++ compiler with C++20 support (`g++`).
+* `gcc` in `PATH` — the Haven compiler shells out to `gcc -O2` for the second stage.
+* No CMake. No build system. No dependencies beyond the C++ standard library.
+
 === Compile the Compiler
+
+From the repository root:
 
 [source,bash]
 ----
-# That's it. One command. No CMake. No build systems.
-g++ -std=c++20 -Wall -Wextra -O2 havencc.cpp -o havencc
+g++ -std=c++20 -Wall -Wextra -O2 src/havencc.cpp -o havencc
 ----
 
+NOTE: The source file lives in `src/`, not at the repo root. `havencc.cpp` alone will not work from the root.
+
 === Write Your First Program
+
+Save this as `my_program.hvn`:
 
 [source,haven]
 ----
@@ -54,9 +85,11 @@ fn factorial(n) {
 fn main() {
     let x = 5;
     let fact = factorial(x);
-    print(fact);  // Output: 120
+    print(fact);
 }
 ----
+
+NOTE: Haven has no comments yet. The lexer has no comment syntax, so `//` is parsed as division and will fail. Do not put `//` comments in `.hvn` files.
 
 === Compile and Run
 
@@ -66,34 +99,64 @@ fn main() {
 ./my_program
 ----
 
----
+What happens:
+
+. `havencc` lexes, parses, semantically checks, and borrow-checks `my_program.hvn`.
+. On success it prints the flat AST and the generated C to stdout, writes `my_program.hvn.c`, and runs `gcc -O2` to build `./my_program`.
+. `./my_program` prints `120`.
+
+Useful flags:
+
+[source,bash]
+----
+./havencc --version
+./havencc --license
+----
+
+=== Try the Examples
+
+[source,bash]
+----
+./havencc examples/test_control_flow.hvn
+./examples/test_control_flow
+
+./havencc examples/test_strings.hvn
+./examples/test_strings
+
+./havencc examples/test_arrays.hvn
+./examples/test_arrays
+----
+
+Some examples in `examples/` are *negative* tests — they are supposed to fail. See Examples.
+
+'''
 
 == ✨ Key Features
 
-=== 1. The Capability Tracker (Memory Safety Made Simple)
+=== 1. The Capability Tracker
 
 [source,haven]
 ----
 fn main() {
     let x = 42;
-    let view1 = &x;       // Read-only view ✓
-    let view2 = &x;       // Another read-only view ✓
-    let view3 = &mut x;   // ❌ ERROR: Cannot create mutable view
-                          //    because read-only views exist
+    let view1 = &x;
+    let view2 = &x;
+    let view3 = &mut x;
 }
 ----
 
-*Error messages that make sense:*
+`view3` is rejected:
 
-----
-Capability Error: Cannot create mutable view 'view3' of 'x' 
-because it already has a read-only view.
-----
+....
+=== Memory Safety Violations Detected ===
+Capability Error: Cannot create mutable view 'view3' of 'x' because it already has a read-only view.
+=========================================
+....
 
-*Compare to Rust's equivalent:*
+Compare that to Rust's equivalent:
 
-----
-error[E0502]: cannot borrow `x` as mutable because it is also 
+....
+error[E0502]: cannot borrow `x` as mutable because it is also
 borrowed as immutable
   --> src/main.rs:5:5
    |
@@ -105,82 +168,178 @@ borrowed as immutable
    |     ^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
 6  | }
    | - immutable borrow later ends here
-----
+....
 
-=== 2. Zero `unsafe` Escape Hatches
+The Haven error is shorter because the check is narrower. It is a per-function, lexical state machine, not a full borrow checker. That is the tradeoff: easier errors, weaker guarantees.
 
-Unlike Rust, Haven has *no `unsafe` keyword*. If Haven cannot prove it's safe, it rejects the code. Period.
+Current tracker behaviour, exactly as implemented:
+
+* Only `let` views are tracked: `let v = &x;` and `let v = &mut x;`.
+* Multiple read-only views of the same variable are allowed.
+* One mutable view excludes any other view of the same variable, and vice versa.
+* Borrow state is tracked per function and is *not* released early. Once a view is created, its borrow lasts for the rest of that function, even if the view is never used again.
+* Views are not tracked across function calls. Passing a view to a function, returning a view, or storing a view in an array is not checked as a borrow.
+
+=== 2. No `unsafe` Keyword
+
+Haven has no `unsafe` keyword because it has no unsafe escape hatch to mark. That is a language-design choice, not a proof of safety. If the tracker sees conflicting `let` views, it rejects the code. Other failure modes listed in What Haven does NOT yet guarantee are not proven safe.
 
 === 3. Flat, Explicit Architecture
 
-The entire compiler is a single, readable file (`havencc.cpp`). No macros. No template metaprogramming. No cleverness. Just boring, explicit C++ that anyone can audit.
+The entire compiler is a single, readable file (`src/havencc.cpp`). No custom macros. No custom template metaprogramming. Just explicit C++ that anyone can audit. The AST is a single `std::vector<ASTNode>` where nodes refer to each other by integer index.
 
-=== 4. AI-Native Design
+=== 4. Small Surface, On Purpose
 
-Haven's rules are local and lexical—perfectly aligned with how LLMs predict tokens. AI can write, debug, and maintain Haven code with near-perfect accuracy.
+Haven's grammar is intentionally tiny: two inferred types, a handful of statements, and local rules. The goal is that a human — and an LLM reading the code — can hold the whole language in mind at once. No success-rate claim is made here; that would need a benchmark, and there is not one in this repo yet.
 
----
+'''
 
-== 📚 Language Features (Phase 1-7)
+== 📚 Language Reference (Phase 1-7)
 
-=== Phase 1: Core Syntax
-* Functions: `fn name(args) { ... }`
-* Variables: `let x = 42;`
-* Mutable variables: `let mut x = 42;`
-* Printing: `print(x);`
+This is what works *today*. Anything not listed here does not work yet.
 
-=== Phase 2: Memory Safety
-* Read-only views: `let view = &x;`
-* Mutable views: `let view = &mut x;`
-* Capability Tracker enforcement
+=== Types
 
-=== Phase 3: Expressions
+* `Int` — integer literals like `42`. All function parameters and return values are `Int` in the generated C.
+* `String` — string literals like `"hello"`. Strings can be stored in locals, concatenated, and printed. A function cannot return a `String` yet, because every generated function signature is `int name(int, ...)`.
+* No type annotations. Types are inferred from the initializer.
+* No `Bool`, `Float`, `Char`, or user-defined types yet.
+
+=== Variables and Functions
+
+* Declare: `let x = 42;`
+* Mutable: `let mut x = 42;`
+* Reassign only a `let mut` variable: `x = x + 1;`
+* Functions: `fn name(a, b) { ... }`
+* `return` takes one expression: `return a + b;`
+* `print` takes exactly one argument: `print(x);`
+* Semicolons are required after `let`, `print`, `return`, assignment, and expression statements.
+* Redeclaring a variable or function in the same scope is an error.
+
+=== Expressions and Operators
+
 * Arithmetic: `+`, `-`, `*`, `/`
+* Comparison: `>`, `<`, `>=`, `<=`, `==`, `!=`
 * Function calls: `add(1, 2)`
-* Operator precedence
+* Precedence: comparison is lowest, then `+` / `-`, then `*` / `/`. Parentheses group: `(a + b) * c`.
+* No unary minus, no `%`, no `&&`, no `||`, no bare `!`, no boolean literals yet. Write `0 - 5` instead of `-5`.
 
-=== Phase 4: Control Flow
+=== Control Flow
+
 * If/else: `if (x > 0) { ... } else { ... }`
 * While loops: `while (i < 10) { ... }`
-* Comparison operators: `>`, `<`, `>=`, `<=`, `==`, `!=`
+* Parentheses around the condition and braces around the body are required.
+* No `for`, no `else if` — nest an `if` inside the `else` block instead.
 
-=== Phase 5: Semantic Analysis
-* Variable resolution
-* Function signature checking
-* Scope tracking
+=== Strings and Arrays
 
-=== Phase 6: Code Generation
-* Transpiles to optimized C
-* Compiles to native executables
-* Zero runtime overhead
-
-=== Phase 7: Strings & Arrays
 * String literals: `"hello"`
-* String concatenation: `"a" + "b"`
-* Array literals: `[1, 2, 3]`
-* Array access with bounds checking: `arr[0]`
+* String concatenation: `"a" + "b"`, and mixing a string with an `Int` in `+` also concatenates, e.g. `greeting + ", " + name + "!"`.
+* Array literals: `[1, 2, 3]`, `["Alice", "Bob"]`. Arrays are homogeneous — all `Int` or all `String`, decided by the first element.
+* Array access: `arr[0]`. Access is bounds-checked at runtime via a helper (`array_get` / `array_get_str`); an out-of-bounds index prints `Array index out of bounds` and exits with status 1.
+* No array element assignment yet: `arr[0] = 99;` does not work. Rebind the whole array with `let` instead, or build a new array.
 
----
+=== Views (Borrow-like Checking)
+
+* Read-only view: `let view = &x;`
+* Mutable view: `let view = &mut x;`
+* See The Capability Tracker for the exact rules and limits.
+
+=== Not in the Language Yet
+
+* Comments (`//` or `/* */`)
+* `for` loops, `struct`, `import` / modules, `else if`
+* Type annotations, type inference beyond `Int` / `String`, generics
+* `Bool`, floats, characters, string indexing, slicing
+* File I/O, standard library, collections beyond fixed-size array literals
+* Structs, enums, methods, closures
+
+'''
+
+== 📂 Examples
+
+|===
+| File | What it does | Expected result
+
+| `examples/test.hvn`
+| Basic `let` and `print`
+| Runs, prints `42`
+
+| `examples/test_phase4.hvn`
+| Function calls, nested calls, arithmetic
+| Runs
+
+| `examples/test_control_flow.hvn`
+| `factorial`, `if` / `else`, `while`
+| Runs
+
+| `examples/test_safe.hvn`
+| Two read-only views of the same variable
+| Runs — this is allowed
+
+| `examples/test_strings.hvn`
+| String literals and `+` concatenation
+| Runs
+
+| `examples/test_arrays.hvn`
+| `Int` and `String` arrays, indexed access, variable index
+| Runs
+
+| `examples/test_unsafe.hvn`
+| Read-only view, then a mutable view of the same variable
+| Fails with a Capability Error — this is the intended rejection
+
+| `examples/test_bounds.hvn`
+| `arr[10]` on a 3-element array
+| Compiles, then fails at runtime with `Array index out of bounds` — this is the intended bounds check
+
+| `examples/test_undefined.hvn`
+| `print(undefined_variable);`
+| Fails with a Semantic Error — variable never declared
+
+| `examples/test_undeclared_fn.hvn`
+| Call to `nonexistent_function(1, 2)`
+| Fails with a Semantic Error — function never defined
+
+| `examples/test_wrong_args.hvn`
+| `add(1)` where `add` takes 2 parameters
+| Fails with a Semantic Error — wrong argument count
+|===
+
+Run a negative example and you should see the error, not a binary. That is the test passing.
+
+'''
 
 == 🏗️ Architecture
 
-=== The Flat AST
-Haven's AST is a single `std::vector<ASTNode>` where nodes reference each other via integer indices. This is:
-* *Cache-friendly* (contiguous memory)
-* *Trivially serializable* (just dump the vector)
-* *Easy to debug* (just print the vector)
+=== Pipeline
 
-=== The Capability Tracker
-A ~200-line state machine that tracks variable borrows using a stack of scopes. When it sees a borrow violation, it rejects the code immediately with a clear error.
+`Lexer` -> `Parser` -> `SemanticAnalyzer` -> `CapabilityTracker` -> `CodeGenerator` -> `<file>.c` -> `gcc -O2` -> executable
+
+. *Lexer* — tokens: identifiers, integer and string literals, `fn`, `let`, `mut`, `print`, `return`, `if`, `else`, `while`, `&`, parens/braces/brackets, `=`, `;`, `,`, `+ - * /`, and comparisons.
+. *Parser* — builds the flat AST. Recursive descent, one function per construct.
+. *SemanticAnalyzer* — scope tracking, undeclared variables/functions, function arity, immutable assignment, redeclaration, array-ness of indexed variables.
+. *CapabilityTracker* — a small (~40-line) state machine over a per-function scope stack. It checks only `let` views, as described above.
+. *CodeGenerator* — a straightforward translator that mirrors the AST. It emits C helpers (`str_concat`, `array_get`, `array_get_str`), forward-declares every function as `int name(int, ...)`, then emits one C function per Haven function.
+
+=== The Flat AST
+
+Haven's AST is a single `std::vector<ASTNode>` where nodes refer to each other by integer indices. The compiler prints this vector on every successful compile, which makes debugging a parse easy: you can see exactly what the parser built.
 
 === The Code Generator
-A dumb, 1-to-1 translator that mirrors the AST structure. It cannot introduce memory bugs because the AST is already validated.
 
----
+The generator does no optimization itself. "Optimized" in the old README meant the final `gcc -O2` step, not Haven's codegen. Array access goes through a bounds-checking helper call, and string concatenation allocates with `malloc` in the generated C — so there is runtime cost, not zero overhead.
+
+'''
 
 == 🗺️ Roadmap
 
-=== Phase 8: For Loops (Next!)
+Everything below is *planned, not implemented*. Do not copy-paste these snippets into a `.hvn` file today — they will not compile.
+
+=== Phase 8: For Loops (Next, Planned)
+
+Proposed syntax, not implemented:
+
 [source,haven]
 ----
 let numbers = [10, 20, 30];
@@ -189,7 +348,10 @@ for num in numbers {
 }
 ----
 
-=== Phase 9: Structs
+=== Phase 9: Structs (Planned)
+
+Proposed syntax, not implemented. Structs, field access (`p.x`), and type annotations (`x: Int`) do not exist yet:
+
 [source,haven]
 ----
 struct Point {
@@ -201,49 +363,63 @@ let p = Point { x: 10, y: 20 };
 print(p.x);
 ----
 
-=== Phase 10: Standard Library
+=== Phase 10: Standard Library (Planned)
+
 * File I/O
 * Math functions
 * String utilities
 * Collections (HashMap, Vec)
 
-=== Phase 11: Type System
+=== Phase 11: Type System (Planned)
+
 * Explicit type annotations
 * Type inference
 * Type checking
 
-=== Phase 12: Modules
+=== Phase 12: Modules (Planned)
+
+Proposed syntax, not implemented. `import` does not exist yet:
+
 [source,haven]
 ----
 import "math.hvn";
 import "collections.hvn";
 ----
 
----
+'''
 
 == 🎓 Philosophy
 
 === The Traffic Cop vs. The Supreme Court
-Rust's borrow checker is a *Supreme Court*—it weighs all evidence across all execution paths and delivers complex, deeply reasoned verdicts. It's brilliant, but slow and incomprehensible.
 
-Haven's Capability Tracker is a *Traffic Cop*—it looks at the intersection right now. Is the light red? Stop. Is there a car already in the intersection? Stop. It's fast, local, and a 5-year-old can understand why they got a ticket.
+This is an analogy, not a technical equivalence claim.
+
+Rust's borrow checker weighs evidence across execution paths and delivers deeply reasoned verdicts. It is powerful, and its errors can be long.
+
+Haven's Capability Tracker looks only at the current function, lexically: is there already a view of this variable, and does it conflict with the new one? If yes, stop. It is fast and local, and the error fits in one sentence.
+
+The tradeoff is deliberate: Haven rejects less code for the wrong reasons and also *catches* less. It is a simpler check, not an equal one.
 
 === Boring is Beautiful
-Haven rejects cleverness. No macros. No template metaprogramming. No "elegant" abstractions. Just flat, explicit, readable code that anyone can understand and maintain.
+
+Haven rejects cleverness. No custom macros. No custom template metaprogramming. No "elegant" abstractions. Just flat, explicit, readable code that anyone can understand and maintain.
 
 === The Vibe-Coder Manifesto
+
 You don't need to be a systems programming guru to build high-performance software. You just need:
+
 * Clear logical thinking
 * Basic control flow knowledge
 * An AI to handle the syntax
 
 Haven is built for the 99%, not the 1%.
 
----
+'''
 
 == 🤝 Contributing
 
 Haven is a *Benevolent Dictatorship* under Apache 2.0. You can:
+
 * Fork it
 * Modify it
 * Distribute it
@@ -252,19 +428,21 @@ Haven is a *Benevolent Dictatorship* under Apache 2.0. You can:
 But *I* control the official repository, the roadmap, and the merge button.
 
 === How to Contribute
+
 . Fork the repo
 . Make your changes (keep it boring and explicit!)
 . Submit a PR
 . I'll review it and merge if it fits the philosophy
 
 === Code Style
-* No macros
-* No template metaprogramming
+
+* No custom macros
+* No custom template metaprogramming
 * Flat, explicit code
 * Clear, descriptive names
 * Comments explaining _why_, not _what_
 
----
+'''
 
 == 📜 License
 
@@ -272,39 +450,32 @@ But *I* control the official repository, the roadmap, and the merge button.
 
 Copyright 2027-2028 Haven Contributors
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+See the `LICENSE` file in this repo for the full text. Do not copy the full license into this README — `LICENSE` is the source of truth.
 
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
----
+'''
 
 == 🙏 Acknowledgments
 
 Haven stands on the shoulders of giants:
-* *Rust* - Proved that memory safety without GC is possible
-* *C++* - Provided the performance baseline and compilation model
-* *Python* - Inspired the developer experience goals
-* *LLVM/GCC* - The optimization backends that make it all fast
 
-But Haven is different. It's not trying to be "better Rust." It's trying to be *the first systems language built for the AI era*.
+* *Rust* — Proved that memory safety without GC is possible, and inspired the view rules.
+* *C++* — The implementation language of the compiler, and the performance baseline.
+* *Python* — Inspired the developer-experience goals.
+* *GCC* — The backend that compiles the generated C with `-O2`.
 
----
+But Haven is different. It's not trying to be "better Rust." It's trying to be a small, understandable systems language for the AI era.
+
+'''
 
 == 📞 Contact
+
+TODO: fill these in before publishing.
 
 * *Repository*: [Your GitHub URL]
 * *Issues*: [Your Issues URL]
 * *Discussions*: [Your Discussions URL]
 
----
+'''
 
 _Built with ❤️ by Vibe-Coders, for Vibe-Coders._
 
