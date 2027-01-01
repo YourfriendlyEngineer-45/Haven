@@ -1,0 +1,3 @@
+fn main() {
+    let result = nonexistent_function(1, 2);
+}

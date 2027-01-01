@@ -1,0 +1,6 @@
+fn main() {
+    let x = 42;
+    let view1 = &x;
+    let view2 = &mut x;
+    print(view1);
+}

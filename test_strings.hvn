@@ -1,0 +1,8 @@
+fn main() {
+    let greeting = "Hello";
+    let name = "World";
+    let message = greeting + ", " + name + "!";
+    print(message);
+    print(42);
+    print("The answer is:");
+}

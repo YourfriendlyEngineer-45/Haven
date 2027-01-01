@@ -1,0 +1,32 @@
+# Compiled Haven compiler
+havencc
+
+# Generated executables from Haven programs
+test_*
+!test_*.hvn
+
+# Generated C code (transpiled output)
+*.c
+!havencc.cpp
+
+# Object files and build artifacts
+*.o
+*.out
+a.out
+
+# Python cache and temporary files
+__pycache__/
+*.py[cod]
+*$py.class
+*.py~
+
+# Editor and IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS-specific files
+.DS_Store
+Thumbs.db

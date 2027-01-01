@@ -1,0 +1,11 @@
+fn main() {
+    let numbers = [10, 20, 30, 40, 50];
+    let names = ["Alice", "Bob", "Charlie"];
+    
+    print(numbers[0]);
+    print(numbers[2]);
+    print(names[1]);
+    
+    let x = 3;
+    print(numbers[x]);
+}
