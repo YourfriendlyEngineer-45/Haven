@@ -1,4 +1,4 @@
-# Compiled Haven compiler
+# Compiled Haven compiler binary
 havencc
 
 # Generated executables from Haven programs
@@ -14,11 +14,13 @@ test_*
 *.out
 a.out
 
-# Python cache and temporary files
+# Python patching scripts (development artifacts)
+*.py
+
+# Python cache
 __pycache__/
 *.py[cod]
 *$py.class
-*.py~
 
 # Editor and IDE files
 .vscode/
